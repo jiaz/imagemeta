@@ -221,6 +221,78 @@ func TestDecodeARWSample(t *testing.T) {
 	}
 }
 
+// TestDecodeSonyMakerNoteOffsets checks that Sony maker-note value offsets are
+// read relative to the TIFF header, and that ExifIFD values stored after the
+// maker note (LensModel in ARW files) still decode.
+func TestDecodeSonyMakerNoteOffsets(t *testing.T) {
+	t.Parallel()
+	data := syntheticSonyMakerNoteTIFF()
+
+	it, err := imagetype.Buf(data[:64])
+	if err != nil {
+		t.Fatalf("Buf() error = %v", err)
+	}
+	r := NewReader(metalog.GetLogger())
+	defer r.Close()
+	header, err := ScanTiffHeader(bufio.NewReader(bytes.NewReader(data)), it)
+	if err != nil {
+		t.Fatalf("ScanTiffHeader() error = %v", err)
+	}
+	if err := r.DecodeTiff(bytes.NewReader(data), header); err != nil {
+		t.Fatalf("DecodeTiff() error = %v", err)
+	}
+	if r.Exif.MakerNote.Sony == nil {
+		t.Fatal("Sony maker-note missing")
+	}
+	if got := r.Exif.MakerNote.Sony.CreativeStyle; got != "Vivid" {
+		t.Fatalf("CreativeStyle = %q, want %q", got, "Vivid")
+	}
+	if got := r.Exif.ExifIFD.LensModel; got != "FE 40mm F2.5 G" {
+		t.Fatalf("LensModel = %q, want %q", got, "FE 40mm F2.5 G")
+	}
+}
+
+// syntheticSonyMakerNoteTIFF lays out a Sony file the way ARW files do: the
+// maker note's values sit inside it at TIFF-relative offsets, and the ExifIFD
+// LensModel value follows the maker note.
+func syntheticSonyMakerNoteTIFF() []byte {
+	buf := make([]byte, 0x600)
+	copy(buf[:4], []byte{'I', 'I', 0x2a, 0x00})
+	binary.LittleEndian.PutUint32(buf[4:8], 8)
+
+	pos := 0
+	putEntry := func(id, typ uint16, units, value uint32) {
+		binary.LittleEndian.PutUint16(buf[pos:pos+2], id)
+		binary.LittleEndian.PutUint16(buf[pos+2:pos+4], typ)
+		binary.LittleEndian.PutUint32(buf[pos+4:pos+8], units)
+		binary.LittleEndian.PutUint32(buf[pos+8:pos+12], value)
+		pos += 12
+	}
+
+	// IFD0
+	binary.LittleEndian.PutUint16(buf[0x08:0x0a], 3)
+	pos = 0x0a
+	putEntry(0x010f, 2, 5, 0x0080) // Make
+	putEntry(0x0110, 2, 9, 0x0088) // Model
+	putEntry(0x8769, 4, 1, 0x0100) // ExifIFDPointer
+	copy(buf[0x0080:0x0085], "SONY\x00")
+	copy(buf[0x0088:0x0091], "ILCE-7M5\x00")
+
+	// ExifIFD
+	binary.LittleEndian.PutUint16(buf[0x0100:0x0102], 2)
+	pos = 0x0102
+	putEntry(0x927c, 7, 0x22, 0x0200) // MakerNote
+	putEntry(0xa434, 2, 15, 0x0240)   // LensModel
+	copy(buf[0x0240:0x024f], "FE 40mm F2.5 G\x00")
+
+	// Sony maker note: one IFD, its value right after it.
+	binary.LittleEndian.PutUint16(buf[0x0200:0x0202], 1)
+	pos = 0x0202
+	putEntry(0xb020, 2, 16, 0x0212) // CreativeStyle
+	copy(buf[0x0212:0x0222], "Vivid\x00")
+	return buf
+}
+
 func syntheticARW() []byte {
 	buf := make([]byte, 1024)
 	copy(buf[:4], []byte{'I', 'I', 0x2a, 0x00})
