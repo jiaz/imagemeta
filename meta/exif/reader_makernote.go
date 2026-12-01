@@ -37,12 +37,15 @@ func (r *Reader) readMakerNoteDirectory(parent tag.Entry, child tag.Directory) e
 		if !ok {
 			return nil
 		}
+		// Sony maker-note value offsets are relative to the TIFF header, like
+		// the parent IFD's, with or without the "SONY DSC " prefix (ExifTool
+		// MakerNoteSony and MakerNoteSony5 set no Base).
 		sonyDir := tag.NewDirectory(
 			child.ByteOrder,
 			tag.MakerNoteIFD,
 			child.Index,
 			parent.ValueOffset+headerOffset,
-			parent.ValueOffset,
+			0,
 		)
 		return r.readSonyMakerNoteDirectory(sonyDir, headerLen)
 	case makernote.CameraMakeApple:
